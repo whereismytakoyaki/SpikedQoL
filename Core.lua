@@ -5,28 +5,41 @@ addon.enemyCount = 0
 local scanFrame = CreateFrame("Frame")
 local elapsed = 0
 local scanning = false
+local dirty = true -- force first scan
+
+-- Cache frequently used globals as upvalues for performance
+local C_NamePlate_GetNamePlates = C_NamePlate.GetNamePlates
+local UnitCanAttack = UnitCanAttack
+local UnitIsDead = UnitIsDead
+local UnitAffectingCombat = UnitAffectingCombat
+local IsItemInRange = IsItemInRange
+local ipairs = ipairs
+
+-- Cached settings (avoid table lookups every scan tick)
+local cachedRangeItem = nil
+local cachedFilterCombat = false
+local cachedInterval = 0.2
+
+local function RefreshCachedSettings()
+    cachedRangeItem = addon:GetRangeItem()
+    cachedFilterCombat = (addon:GetSetting("filterMode") == "combat")
+    cachedInterval = addon:GetSetting("updateInterval") or 0.2
+end
 
 -- Scan all nameplates and count hostile units within range
 local function ScanEnemies()
     local count = 0
-    local rangeItemID = addon:GetRangeItem()
-    local filterCombat = (addon:GetSetting("filterMode") == "combat")
-    local nameplates = C_NamePlate.GetNamePlates()
+    local nameplates = C_NamePlate_GetNamePlates()
 
-    for _, nameplate in ipairs(nameplates) do
-        local unit = nameplate.namePlateUnitToken
-        if unit then
-            -- Must be attackable, alive
-            if UnitCanAttack("player", unit) and not UnitIsDead(unit) then
-                -- Range check via item
-                local inRange = IsItemInRange(rangeItemID, unit)
-                if inRange == true then
-                    -- Combat filter
-                    if not filterCombat or UnitAffectingCombat(unit) then
-                        count = count + 1
-                    end
-                end
-            end
+    for i = 1, #nameplates do
+        local unit = nameplates[i].namePlateUnitToken
+        if unit
+            and UnitCanAttack("player", unit)
+            and not UnitIsDead(unit)
+            and IsItemInRange(cachedRangeItem, unit) == true
+            and (not cachedFilterCombat or UnitAffectingCombat(unit))
+        then
+            count = count + 1
         end
     end
 
@@ -39,8 +52,7 @@ end
 -- OnUpdate handler with throttle
 local function OnUpdateHandler(self, elap)
     elapsed = elapsed + elap
-    local interval = addon:GetSetting("updateInterval") or 0.2
-    if elapsed < interval then return end
+    if elapsed < cachedInterval then return end
     elapsed = 0
     ScanEnemies()
 end
@@ -49,6 +61,7 @@ local function StartScanning()
     if not scanning then
         scanning = true
         elapsed = 0
+        RefreshCachedSettings()
         scanFrame:SetScript("OnUpdate", OnUpdateHandler)
     end
 end
@@ -57,12 +70,14 @@ local function StopScanning()
     if scanning then
         scanning = false
         scanFrame:SetScript("OnUpdate", nil)
-        addon.enemyCount = 0
-        addon:FireCallbacks("countUpdated", 0)
+        if addon.enemyCount ~= 0 then
+            addon.enemyCount = 0
+            addon:FireCallbacks("countUpdated", 0)
+        end
     end
 end
 
--- React to enabled setting changes
+-- React to settings changes: refresh cached values
 addon:RegisterCallback("enabled", function(value)
     if value then
         StartScanning()
@@ -71,17 +86,28 @@ addon:RegisterCallback("enabled", function(value)
     end
 end)
 
+addon:RegisterCallback("range", function()
+    cachedRangeItem = addon:GetRangeItem()
+end)
+
+addon:RegisterCallback("filterMode", function()
+    cachedFilterCombat = (addon:GetSetting("filterMode") == "combat")
+end)
+
+addon:RegisterCallback("updateInterval", function()
+    cachedInterval = addon:GetSetting("updateInterval") or 0.2
+end)
+
 -- Initialize after ADDON_LOADED
 addon:RegisterCallback("INIT", function()
-    -- Register events for rescan triggers
-    scanFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
     scanFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
     scanFrame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+    scanFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 
-    scanFrame:SetScript("OnEvent", function(self, event)
-        -- Force an immediate rescan when nameplates change or zone transitions
-        if addon:GetSetting("enabled") then
-            elapsed = 999 -- trigger scan on next frame
+    scanFrame:SetScript("OnEvent", function()
+        -- Mark for immediate rescan on next tick
+        if scanning then
+            elapsed = cachedInterval
         end
     end)
 

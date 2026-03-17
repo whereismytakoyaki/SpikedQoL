@@ -1,5 +1,12 @@
 local addonName, addon = ...
 
+-- LibSharedMedia reference (available after libs load)
+local LSM = LibStub("LibSharedMedia-3.0")
+addon.LSM = LSM
+
+-- Outline options
+addon.OUTLINE_OPTIONS = { "NONE", "OUTLINE", "THICKOUTLINE" }
+
 -- Range-to-item mapping for IsItemInRange distance checks
 -- Each entry: { yards, itemID }
 addon.RANGE_ITEMS = {
@@ -31,6 +38,12 @@ local defaults = {
     frameLocked = false,
     framePoint = { point = "CENTER", relPoint = "CENTER", x = 0, y = 0 },
     updateInterval = 0.2,
+    -- Font settings
+    fontName = LSM:GetDefault("font"),
+    fontSize = 22,
+    fontOutline = "OUTLINE",
+    labelFontSize = 11,
+    labelFontOutline = "OUTLINE",
 }
 
 -- Callback system
@@ -62,12 +75,16 @@ function addon:SetSetting(key, value)
 end
 
 function addon:GetRangeItem()
-    local range = SpikedQoLDB.range or defaults.range
-    return self.RANGE_ITEM_MAP[range]
+    return self.RANGE_ITEM_MAP[SpikedQoLDB.range or defaults.range]
 end
 
 function addon:GetValidRanges()
     return self.VALID_RANGES
+end
+
+-- Resolve font path from LSM font name
+function addon:GetFontPath()
+    return LSM:Fetch("font", SpikedQoLDB.fontName) or [[Fonts\FRIZQT__.TTF]]
 end
 
 -- ADDON_LOADED: merge saved variables with defaults
